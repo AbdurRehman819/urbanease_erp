@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS dispatch_invoices (
   invoice_no VARCHAR(80) UNIQUE NOT NULL,
   dispatch_date DATE NOT NULL,
   customer_name VARCHAR(150) NOT NULL,
+  reference_party VARCHAR(150) DEFAULT '',
   customer_contact VARCHAR(80) DEFAULT '',
   customer_address TEXT DEFAULT '',
   gate_pass_no VARCHAR(80) NOT NULL DEFAULT '',
@@ -158,6 +159,8 @@ CREATE TABLE IF NOT EXISTS dispatch_invoices (
   grand_total NUMERIC(14, 2) NOT NULL DEFAULT 0,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+ALTER TABLE dispatch_invoices ADD COLUMN IF NOT EXISTS reference_party VARCHAR(150) DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS loose_carton_conversions (
   id SERIAL PRIMARY KEY,
@@ -203,9 +206,26 @@ CREATE TABLE IF NOT EXISTS account_transactions (
   id SERIAL PRIMARY KEY,
   account_id INT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   tx_date DATE NOT NULL,
-  tx_type VARCHAR(20) NOT NULL CHECK (tx_type IN ('BILL', 'PAYMENT', 'ADJUSTMENT')),
+  tx_type VARCHAR(20) NOT NULL CHECK (tx_type IN ('BILL', 'PAYMENT', 'ADJUSTMENT', 'RETURN')),
   reference_no VARCHAR(80) DEFAULT '',
   payment_method VARCHAR(40) DEFAULT 'Cash',
+  amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
+  remarks TEXT DEFAULT '',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+ALTER TABLE account_transactions DROP CONSTRAINT IF EXISTS account_transactions_tx_type_check;
+ALTER TABLE account_transactions ADD CONSTRAINT account_transactions_tx_type_check CHECK (tx_type IN ('BILL', 'PAYMENT', 'ADJUSTMENT', 'RETURN'));
+
+CREATE TABLE IF NOT EXISTS scrap_sales (
+  id SERIAL PRIMARY KEY,
+  sale_date DATE NOT NULL,
+  item_type VARCHAR(120) NOT NULL,
+  qty NUMERIC(12, 2) NOT NULL DEFAULT 1,
+  unit VARCHAR(30) DEFAULT 'pcs',
+  buyer_name VARCHAR(150) NOT NULL DEFAULT 'Scrap Buyer',
+  payment_method VARCHAR(40) DEFAULT 'Cash',
+  received_status VARCHAR(20) NOT NULL DEFAULT 'PAID' CHECK (received_status IN ('PAID', 'CREDIT')),
   amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
   remarks TEXT DEFAULT '',
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
@@ -244,6 +264,7 @@ CREATE TABLE IF NOT EXISTS salary_payments (
   pay_date DATE NOT NULL,
   base_salary NUMERIC(14, 2) NOT NULL DEFAULT 0,
   absent_days INT NOT NULL DEFAULT 0,
+  advance_deducted NUMERIC(14, 2) NOT NULL DEFAULT 0,
   bonus NUMERIC(14, 2) NOT NULL DEFAULT 0,
   deduction NUMERIC(14, 2) NOT NULL DEFAULT 0,
   net_paid NUMERIC(14, 2) NOT NULL CHECK (net_paid >= 0),
@@ -253,9 +274,34 @@ CREATE TABLE IF NOT EXISTS salary_payments (
 );
 
 ALTER TABLE salary_payments ADD COLUMN IF NOT EXISTS absent_days INT NOT NULL DEFAULT 0;
+ALTER TABLE salary_payments ADD COLUMN IF NOT EXISTS advance_deducted NUMERIC(14, 2) NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS employee_advances (
+  id SERIAL PRIMARY KEY,
+  employee_id INT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  advance_date DATE NOT NULL,
+  pay_month VARCHAR(10) NOT NULL,
+  amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
+  payment_method VARCHAR(40) DEFAULT 'Cash',
+  remarks TEXT DEFAULT '',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS capital_entries (
+  id SERIAL PRIMARY KEY,
+  entry_date DATE NOT NULL,
+  entry_type VARCHAR(20) NOT NULL CHECK (entry_type IN ('CAPITAL_IN', 'DRAWINGS')),
+  partner_name VARCHAR(120) NOT NULL DEFAULT 'Owner',
+  payment_method VARCHAR(40) DEFAULT 'Cash',
+  amount NUMERIC(14, 2) NOT NULL CHECK (amount > 0),
+  remarks TEXT DEFAULT '',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
 
 CREATE INDEX IF NOT EXISTS idx_daily_expenses_date ON daily_expenses(expense_date);
 CREATE INDEX IF NOT EXISTS idx_salary_payments_month ON salary_payments(pay_month, employee_id);
+CREATE INDEX IF NOT EXISTS idx_employee_advances_month ON employee_advances(pay_month, employee_id);
+CREATE INDEX IF NOT EXISTS idx_capital_entries_date ON capital_entries(entry_date);
 
 CREATE INDEX IF NOT EXISTS idx_inv_tx_item ON inventory_transactions(item_id, tx_type);
 CREATE INDEX IF NOT EXISTS idx_upper_rec_art_col_size ON upper_receipts(article_code, color_name, size_code);

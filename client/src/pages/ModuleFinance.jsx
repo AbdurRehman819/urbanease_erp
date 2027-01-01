@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { PageHeader, StatCard, StatusBadge, formatDate, formatNum, todayISO } from '../components/UI';
 import { DownloadCsvButton, PaginationBar, usePagination } from '../components/PaginationBar';
-import { downloadCsv, openPrintableReport } from '../utils/exportCsv';
+import { downloadCsv, openPrintableReport, openPrintableBalanceSheet } from '../utils/exportCsv';
 
 const EXPENSE_CATEGORIES = [
   'Electricity & Generator',
@@ -24,6 +24,9 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
     expenses: [],
     employees: [],
     salaries: [],
+    advances: [],
+    capital: [],
+    balance_sheet: null,
     summary: {
       expenses_today: 0,
       expenses_month: 0,
@@ -32,9 +35,14 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
       monthly_payroll_base: 0,
       salaries_paid_month: 0,
       salaries_paid_total: 0,
+      advances_month: 0,
+      advances_total: 0,
+      capital_invested: 0,
+      capital_drawings: 0,
+      net_capital: 0,
     },
   };
-  const { expenses, employees, salaries, summary } = finance;
+  const { expenses, employees, salaries, advances = [], capital = [], balance_sheet: balanceSheet, summary } = finance;
 
   // Expense form & filters
   const [expForm, setExpForm] = useState({
@@ -77,6 +85,26 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
   const [salMonthFilter, setSalMonthFilter] = useState('ALL');
   const [salSearch, setSalSearch] = useState('');
 
+  // Employee Advance form
+  const [advForm, setAdvForm] = useState({
+    employee_id: '',
+    advance_date: todayISO(),
+    pay_month: currentMonth,
+    amount: '',
+    payment_method: 'Cash',
+    remarks: '',
+  });
+
+  // Capital / Drawings form
+  const [capForm, setCapForm] = useState({
+    entry_date: todayISO(),
+    entry_type: 'CAPITAL_IN',
+    partner_name: 'Owner',
+    payment_method: 'Cash',
+    amount: '',
+    remarks: '',
+  });
+
   const filteredExpenses = useMemo(() => {
     const q = expSearch.trim().toLowerCase();
     return expenses.filter((e) => {
@@ -118,11 +146,19 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
     return absents > 0 ? Math.round((base / wDays) * absents) : 0;
   }, [salForm.base_salary, salForm.absent_days, salForm.working_days]);
 
+  const advanceDeductionPreview = useMemo(() => {
+    if (!salForm.employee_id || !salForm.pay_month) return 0;
+    return advances
+      .filter((a) => String(a.employee_id) === String(salForm.employee_id) && String(a.pay_month) === String(salForm.pay_month))
+      .reduce((s, a) => s + Number(a.amount || 0), 0);
+  }, [advances, salForm.employee_id, salForm.pay_month]);
+
   const netSalaryPreview = Math.max(
     0,
     (Number(salForm.base_salary) || 0) +
       (Number(salForm.bonus) || 0) -
       absentDeductionPreview -
+      advanceDeductionPreview -
       (Number(salForm.deduction) || 0)
   );
 
@@ -180,10 +216,47 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
         base_salary: Number(salForm.base_salary || 0),
         absent_days: Number(salForm.absent_days || 0),
         working_days: Number(salForm.working_days || 30),
+        advance_deducted: advanceDeductionPreview,
         bonus: Number(salForm.bonus || 0),
         deduction: Number(salForm.deduction || 0),
       });
       setSalForm((f) => ({ ...f, absent_days: '0', bonus: '0', deduction: '0', remarks: '' }));
+      await onRefresh();
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAddAdvance(e) {
+    e.preventDefault();
+    if (!advForm.employee_id) return onError('Select an employee');
+    setSaving(true);
+    try {
+      await api.post('/finance/advances', {
+        ...advForm,
+        employee_id: Number(advForm.employee_id),
+        amount: Number(advForm.amount),
+      });
+      setAdvForm((f) => ({ ...f, amount: '', remarks: '' }));
+      await onRefresh();
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAddCapital(e) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api.post('/finance/capital', {
+        ...capForm,
+        amount: Number(capForm.amount),
+      });
+      setCapForm((f) => ({ ...f, amount: '', remarks: '' }));
       await onRefresh();
     } catch (err) {
       onError(err.message);
@@ -228,10 +301,16 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
           Daily Expenses ({expenses.length})
         </button>
         <button className={`tab-btn ${tab === 'salaries' ? 'active' : ''}`} onClick={() => setTab('salaries')}>
-          Salaries &amp; Payroll ({salaries.length})
+          Salaries &amp; Advances ({salaries.length})
         </button>
         <button className={`tab-btn ${tab === 'employees' ? 'active' : ''}`} onClick={() => setTab('employees')}>
           Staff / Employees ({employees.length})
+        </button>
+        <button className={`tab-btn ${tab === 'capital' ? 'active' : ''}`} onClick={() => setTab('capital')}>
+          Capital &amp; Drawings ({capital.length})
+        </button>
+        <button className={`tab-btn ${tab === 'balance_sheet' ? 'active' : ''}`} onClick={() => setTab('balance_sheet')}>
+          Balance Sheet
         </button>
       </div>
 
@@ -515,7 +594,16 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
                 />
               </div>
               <div className="field">
-                <label>Advance / Other Deduction (PKR)</label>
+                <label>Month Advances (Auto-Deducted)</label>
+                <input
+                  type="text"
+                  readOnly
+                  value={`PKR ${formatNum(advanceDeductionPreview)}`}
+                  style={{ opacity: 0.85, fontWeight: 600 }}
+                />
+              </div>
+              <div className="field">
+                <label>Other Deduction (PKR)</label>
                 <input
                   type="number"
                   min="0"
@@ -626,8 +714,9 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
                     <th>Designation</th>
                     <th className="num">Base</th>
                     <th className="num">Absents</th>
+                    <th className="num">Advance</th>
                     <th className="num">Bonus</th>
-                    <th className="num">Deduction</th>
+                    <th className="num">Total Ded.</th>
                     <th className="num">Net Paid (PKR)</th>
                     <th>Method</th>
                     <th />
@@ -636,7 +725,7 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
                 <tbody>
                   {salPag.pagedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={11} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>
+                      <td colSpan={12} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>
                         No salary payments recorded yet. Add employees in the Staff tab first.
                       </td>
                     </tr>
@@ -649,6 +738,7 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
                         <td>{s.designation || s.department || '—'}</td>
                         <td className="num">{formatNum(s.base_salary)}</td>
                         <td className="num">{formatNum(s.absent_days || 0)} d</td>
+                        <td className="num">{formatNum(s.advance_deducted || 0)}</td>
                         <td className="num">{formatNum(s.bonus)}</td>
                         <td className="num">{formatNum(s.deduction)}</td>
                         <td className="num"><strong>PKR {formatNum(s.net_paid)}</strong></td>
@@ -668,6 +758,126 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
               </table>
             </div>
             <PaginationBar pagination={salPag} />
+          </div>
+
+          {/* EMPLOYEE ADVANCES DURING MONTH */}
+          <div className="card">
+            <div className="card-title">
+              <span>Record Employee Advance (Auto-deducted from Month Salary)</span>
+              <span className="badge info">Total Advances: PKR {formatNum(summary.advances_total || 0)}</span>
+            </div>
+            <form onSubmit={handleAddAdvance} className="form-grid" style={{ marginBottom: 14 }}>
+              <div className="field">
+                <label>Employee *</label>
+                <select
+                  required
+                  value={advForm.employee_id}
+                  onChange={(e) => setAdvForm({ ...advForm, employee_id: e.target.value })}
+                >
+                  <option value="">Select employee...</option>
+                  {employees
+                    .filter((emp) => emp.status === 'ACTIVE')
+                    .map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name}{emp.designation ? ` (${emp.designation})` : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Advance Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={advForm.advance_date}
+                  onChange={(e) => setAdvForm({ ...advForm, advance_date: e.target.value, pay_month: e.target.value.slice(0, 7) })}
+                />
+              </div>
+              <div className="field">
+                <label>Deduct in Month *</label>
+                <input
+                  type="month"
+                  required
+                  value={advForm.pay_month}
+                  onChange={(e) => setAdvForm({ ...advForm, pay_month: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Amount (PKR) *</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  required
+                  placeholder="0"
+                  value={advForm.amount}
+                  onChange={(e) => setAdvForm({ ...advForm, amount: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Method</label>
+                <select value={advForm.payment_method} onChange={(e) => setAdvForm({ ...advForm, payment_method: e.target.value })}>
+                  {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label>Remarks (opt.)</label>
+                <input
+                  placeholder="Optional note"
+                  value={advForm.remarks}
+                  onChange={(e) => setAdvForm({ ...advForm, remarks: e.target.value })}
+                />
+              </div>
+              <div className="field" style={{ alignSelf: 'end' }}>
+                <button className="btn btn-primary" disabled={saving}>
+                  {saving ? 'Saving...' : 'Save Advance'}
+                </button>
+              </div>
+            </form>
+
+            <div className="table-wrap">
+              <table className="erp-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Salary Month</th>
+                    <th>Employee</th>
+                    <th>Method</th>
+                    <th className="num">Amount (PKR)</th>
+                    <th>Remarks</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {advances.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 16 }}>
+                        No employee advances recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    advances.map((a) => (
+                      <tr key={a.id}>
+                        <td>{formatDate(a.advance_date)}</td>
+                        <td><strong>{a.pay_month}</strong></td>
+                        <td><strong>{a.employee_name}</strong></td>
+                        <td>{a.payment_method || 'Cash'}</td>
+                        <td className="num"><strong>PKR {formatNum(a.amount)}</strong></td>
+                        <td style={{ color: 'var(--text-muted)' }}>{a.remarks || '—'}</td>
+                        <td className="num">
+                          <button
+                            className="btn btn-danger-ghost"
+                            onClick={() => api.del(`/finance/advances/${a.id}`).then(onRefresh).catch((e) => onError(e.message))}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}
@@ -786,6 +996,140 @@ export default function ModuleFinance({ data, onRefresh, onError, initialTab = '
             </div>
           </div>
         </>
+      )}
+
+      {/* TAB 4: CAPITAL & DRAWINGS (Owner Entry) */}
+      {tab === 'capital' && (
+        <div className="card">
+            <div className="card-title">
+              <span>Record Owner Capital / Drawings</span>
+              <span className="badge ok">Net Capital: PKR {formatNum(summary.net_capital || 0)}</span>
+            </div>
+            <form onSubmit={handleAddCapital} className="form-grid" style={{ marginBottom: 14 }}>
+              <div className="field">
+                <label>Date *</label>
+                <input type="date" required value={capForm.entry_date} onChange={(e) => setCapForm({ ...capForm, entry_date: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Entry Type *</label>
+                <select value={capForm.entry_type} onChange={(e) => setCapForm({ ...capForm, entry_type: e.target.value })}>
+                  <option value="CAPITAL_IN">Capital Invested (+)</option>
+                  <option value="DRAWINGS">Owner Drawings (-)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Partner / Owner Name</label>
+                <input required value={capForm.partner_name} onChange={(e) => setCapForm({ ...capForm, partner_name: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Payment Method</label>
+                <select value={capForm.payment_method} onChange={(e) => setCapForm({ ...capForm, payment_method: e.target.value })}>
+                  {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label>Amount (PKR) *</label>
+                <input type="number" min="1" step="0.01" required placeholder="0" value={capForm.amount} onChange={(e) => setCapForm({ ...capForm, amount: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Remarks (opt.)</label>
+                <input placeholder="Optional note" value={capForm.remarks} onChange={(e) => setCapForm({ ...capForm, remarks: e.target.value })} />
+              </div>
+              <div className="field" style={{ alignSelf: 'end' }}>
+                <button className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Capital Entry'}</button>
+              </div>
+            </form>
+
+            <div className="table-wrap">
+              <table className="erp-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Type</th>
+                    <th>Partner / Owner</th>
+                    <th>Method</th>
+                    <th className="num">Amount (PKR)</th>
+                    <th>Remarks</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {capital.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 16 }}>
+                        No capital or drawings entries recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    capital.map((c) => (
+                      <tr key={c.id}>
+                        <td>{formatDate(c.entry_date)}</td>
+                        <td><StatusBadge status={c.entry_type === 'CAPITAL_IN' ? 'OK' : 'LOW'} /></td>
+                        <td><strong>{c.partner_name}</strong></td>
+                        <td>{c.payment_method || 'Cash'}</td>
+                        <td className="num"><strong>{c.entry_type === 'DRAWINGS' ? '- ' : ''}PKR {formatNum(c.amount)}</strong></td>
+                        <td style={{ color: 'var(--text-muted)' }}>{c.remarks || '—'}</td>
+                        <td className="num">
+                          <button
+                            className="btn btn-danger-ghost"
+                            onClick={() => api.del(`/finance/capital/${c.id}`).then(onRefresh).catch((e) => onError(e.message))}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+      )}
+
+      {/* TAB 5: BALANCE SHEET */}
+      {tab === 'balance_sheet' && balanceSheet && (
+        <div className="grid-2" style={{ marginBottom: 16 }}>
+          <div className="card" style={{ marginTop: 0 }}>
+            <div className="card-title">
+              <span>Balance Sheet — Assets (As of {balanceSheet.as_of})</span>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => openPrintableBalanceSheet(balanceSheet, data.settings?.factory_name || 'Urbanease Footwear')}
+              >
+                Print / PDF Balance Sheet
+              </button>
+            </div>
+            <table className="erp-table">
+              <tbody>
+                <tr><td>Cash &amp; Bank (Net Cash Flow)</td><td className="num"><strong>PKR {formatNum(balanceSheet.assets.cash_and_bank)}</strong></td></tr>
+                <tr><td>Accounts Receivable (Customers)</td><td className="num"><strong>PKR {formatNum(balanceSheet.assets.accounts_receivable)}</strong></td></tr>
+                <tr><td>Fixed Assets (Cost)</td><td className="num"><strong>PKR {formatNum(balanceSheet.assets.fixed_assets_value)}</strong></td></tr>
+                <tr style={{ background: 'var(--surface-alt)' }}>
+                  <td><strong>TOTAL ASSETS</strong></td>
+                  <td className="num"><strong style={{ color: 'var(--brand)' }}>PKR {formatNum(balanceSheet.assets.total_assets)}</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card" style={{ marginTop: 0 }}>
+            <div className="card-title">Balance Sheet — Liabilities &amp; Owner&apos;s Equity</div>
+            <table className="erp-table">
+              <tbody>
+                <tr><td>Accounts Payable (Vendors)</td><td className="num"><strong>PKR {formatNum(balanceSheet.liabilities_and_equity.accounts_payable)}</strong></td></tr>
+                <tr><td>Capital Invested</td><td className="num">PKR {formatNum(balanceSheet.liabilities_and_equity.capital_invested)}</td></tr>
+                <tr><td>Less: Partner Drawings</td><td className="num">- PKR {formatNum(balanceSheet.liabilities_and_equity.drawings)}</td></tr>
+                <tr><td>Net Capital</td><td className="num"><strong>PKR {formatNum(balanceSheet.liabilities_and_equity.net_capital)}</strong></td></tr>
+                <tr><td>Retained Earnings (Net Profit)</td><td className="num"><strong>PKR {formatNum(balanceSheet.liabilities_and_equity.retained_earnings)}</strong></td></tr>
+                <tr style={{ background: 'var(--surface-alt)' }}>
+                  <td><strong>TOTAL LIABILITIES &amp; EQUITY</strong></td>
+                  <td className="num"><strong style={{ color: 'var(--brand)' }}>PKR {formatNum(balanceSheet.liabilities_and_equity.total_liabilities_and_equity)}</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </div>
   );

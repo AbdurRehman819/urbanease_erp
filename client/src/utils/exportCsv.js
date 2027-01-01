@@ -402,3 +402,125 @@ export function openPrintableReport({
     win.document.close();
   }
 }
+
+/**
+ * Open a proper two-column T-Account Balance Sheet (Assets vs Liabilities & Owner's Equity).
+ */
+export function openPrintableBalanceSheet(balanceSheet, factoryName = 'Urbanease Footwear') {
+  if (!balanceSheet) return;
+  const { as_of, assets = {}, liabilities_and_equity: le = {} } = balanceSheet;
+  const fmt = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const nowStr = new Date().toLocaleString();
+
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(factoryName)} — Balance Sheet (${escapeHtml(as_of)})</title>
+  <style>
+    @page { size: A4 landscape; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; background: #fff; font-size: 12.5px; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #142a4d; padding-bottom: 12px; margin-bottom: 18px; }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .brand img { height: 46px; width: auto; }
+    .brand h1 { margin: 0; font-size: 20px; color: #142a4d; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: #475569; }
+    .meta { text-align: right; font-size: 12px; color: #475569; }
+    .meta strong { font-size: 15px; color: #142a4d; display: block; }
+    .bs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: stretch; }
+    .bs-panel { border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; }
+    table { width: 100%; border-collapse: collapse; }
+    th { background: #142a4d; color: #fff; padding: 9px 12px; text-align: left; font-size: 12.5px; letter-spacing: 0.03em; }
+    th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td { padding: 8px 12px; border-bottom: 1px solid #e2e8f0; }
+    .sec td { background: #f8fafc; font-weight: 700; color: #142a4d; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .indent td:first-child { padding-left: 22px; }
+    .total-row td { background: #eef2f7; font-weight: 800; color: #142a4d; border-top: 2px solid #142a4d; border-bottom: none; font-size: 13px; }
+    .footer { margin-top: 26px; display: flex; justify-content: space-between; font-size: 11px; color: #64748b; }
+    .sig { border-top: 1px solid #94a3b8; width: 170px; text-align: center; padding-top: 4px; margin-top: 26px; }
+    .no-print { margin-bottom: 14px; }
+    .btn { padding: 7px 14px; border-radius: 6px; border: none; background: #142a4d; color: #fff; font-weight: 600; cursor: pointer; }
+    @media print { .no-print { display: none; } body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <button class="btn" onclick="window.print()">Print / Save PDF</button>
+  </div>
+  <div class="header">
+    <div class="brand">
+      <img src="${window.location.origin}/urbanease-logo-blue.png" alt="Logo" />
+      <div>
+        <h1>${escapeHtml(factoryName)}</h1>
+        <p>Statement of Financial Position (Balance Sheet)</p>
+      </div>
+    </div>
+    <div class="meta">
+      <strong>BALANCE SHEET</strong>
+      <div>As of: ${escapeHtml(as_of)}</div>
+      <div>Generated: ${escapeHtml(nowStr)}</div>
+    </div>
+  </div>
+
+  <div class="bs-grid">
+    <div class="bs-panel">
+      <table>
+        <thead>
+          <tr><th>ASSETS</th><th class="num">Amount (PKR)</th></tr>
+        </thead>
+        <tbody>
+          <tr class="sec"><td colspan="2">Current Assets</td></tr>
+          <tr class="indent"><td>Cash &amp; Bank (Net Cash Flow)</td><td class="num">${fmt(assets.cash_and_bank)}</td></tr>
+          <tr class="indent"><td>Accounts Receivable (Customers)</td><td class="num">${fmt(assets.accounts_receivable)}</td></tr>
+          <tr class="sec"><td colspan="2">Non-Current Assets</td></tr>
+          <tr class="indent"><td>Fixed Assets (Cost)</td><td class="num">${fmt(assets.fixed_assets_value)}</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <tbody>
+          <tr class="total-row"><td>TOTAL ASSETS</td><td class="num">PKR ${fmt(assets.total_assets)}</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="bs-panel">
+      <table>
+        <thead>
+          <tr><th>LIABILITIES &amp; OWNER'S EQUITY</th><th class="num">Amount (PKR)</th></tr>
+        </thead>
+        <tbody>
+          <tr class="sec"><td colspan="2">Current Liabilities</td></tr>
+          <tr class="indent"><td>Accounts Payable (Vendors)</td><td class="num">${fmt(le.accounts_payable)}</td></tr>
+          <tr class="sec"><td colspan="2">Owner's Equity &amp; Capital</td></tr>
+          <tr class="indent"><td>Capital Invested</td><td class="num">${fmt(le.capital_invested)}</td></tr>
+          <tr class="indent"><td>Less: Owner Drawings</td><td class="num">(${fmt(le.drawings)})</td></tr>
+          <tr class="indent"><td><strong>Net Capital</strong></td><td class="num"><strong>${fmt(le.net_capital)}</strong></td></tr>
+          <tr class="indent"><td>Retained Earnings (Net Profit)</td><td class="num">${fmt(le.retained_earnings)}</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <tbody>
+          <tr class="total-row"><td>TOTAL LIABILITIES &amp; EQUITY</td><td class="num">PKR ${fmt(le.total_liabilities_and_equity)}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div>${escapeHtml(factoryName)} · Financial Statement</div>
+    <div style="display:flex; gap:30px;">
+      <div class="sig">Prepared By</div>
+      <div class="sig">Approved By</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  const win = window.open('', '_blank');
+  if (win) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  }
+}

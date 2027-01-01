@@ -27,6 +27,7 @@ router.post('/batch', asyncHandler(async (req, res) => {
     dispatch_date,
     customer_remarks = '',
     customer_name,
+    reference_party = '',
     customer_contact = '',
     customer_address = '',
     gate_pass_no = '',
@@ -76,12 +77,13 @@ router.post('/batch', asyncHandler(async (req, res) => {
     if (!is_sample) {
       const invRes = await client.query(
         `INSERT INTO dispatch_invoices
-         (invoice_no, dispatch_date, customer_name, customer_contact, customer_address, gate_pass_no, discount_per_pair, notes, subtotal, total_discount, grand_total)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+         (invoice_no, dispatch_date, customer_name, reference_party, customer_contact, customer_address, gate_pass_no, discount_per_pair, notes, subtotal, total_discount, grand_total)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
         [
           autoInvoiceNo,
           dispatch_date,
           partyName,
+          String(reference_party || '').trim(),
           String(customer_contact || '').trim(),
           String(customer_address || '').trim(),
           gatePass,
@@ -129,6 +131,7 @@ router.put('/invoices/:invoice_no', asyncHandler(async (req, res) => {
   const {
     dispatch_date,
     customer_name,
+    reference_party = '',
     customer_contact = '',
     customer_address = '',
     gate_pass_no = '',
@@ -182,19 +185,21 @@ router.put('/invoices/:invoice_no', asyncHandler(async (req, res) => {
       `UPDATE dispatch_invoices
        SET dispatch_date = $1,
            customer_name = $2,
-           customer_contact = $3,
-           customer_address = $4,
-           gate_pass_no = $5,
-           discount_per_pair = $6,
-           notes = $7,
-           subtotal = $8,
-           total_discount = $9,
-           grand_total = $10
-       WHERE invoice_no = $11
+           reference_party = $3,
+           customer_contact = $4,
+           customer_address = $5,
+           gate_pass_no = $6,
+           discount_per_pair = $7,
+           notes = $8,
+           subtotal = $9,
+           total_discount = $10,
+           grand_total = $11
+       WHERE invoice_no = $12
        RETURNING *`,
       [
         dispatch_date,
         String(customer_name).trim(),
+        String(reference_party || '').trim(),
         String(customer_contact || '').trim(),
         String(customer_address || '').trim(),
         String(gate_pass_no).trim(),

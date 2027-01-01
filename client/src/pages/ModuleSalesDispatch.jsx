@@ -44,6 +44,7 @@ export default function ModuleSalesDispatch({ data, onRefresh, onError, initialT
   const [header, setHeader] = useState({
     dispatch_date: todayISO(),
     customer_name: '',
+    reference_party: '',
     customer_contact: '',
     customer_address: '',
     gate_passes: [''],
@@ -100,7 +101,7 @@ export default function ModuleSalesDispatch({ data, onRefresh, onError, initialT
     const q = search.trim().toLowerCase();
     return (dispatch.invoices || []).filter((inv) => {
       if (!q) return true;
-      return `${inv.invoice_no} ${inv.gate_pass_no} ${inv.customer_name} ${inv.customer_address || ''}`.toLowerCase().includes(q);
+      return `${inv.invoice_no} ${inv.gate_pass_no} ${inv.customer_name} ${inv.reference_party || ''} ${inv.customer_address || ''}`.toLowerCase().includes(q);
     });
   }, [dispatch.invoices, search]);
 
@@ -180,6 +181,7 @@ export default function ModuleSalesDispatch({ data, onRefresh, onError, initialT
       const res = await api.post('/dispatch/batch', {
         dispatch_date: header.dispatch_date,
         customer_name: header.customer_name,
+        reference_party: header.reference_party,
         customer_contact: header.customer_contact,
         customer_address: header.customer_address,
         gate_pass_no: gatePassCombined,
@@ -331,6 +333,10 @@ export default function ModuleSalesDispatch({ data, onRefresh, onError, initialT
                 <div className="field">
                   <label>Party / Customer Name *</label>
                   <input required placeholder="Enter party / customer name" value={header.customer_name} onChange={(e) => setHeader({ ...header, customer_name: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Reference Party (opt.)</label>
+                  <input placeholder="Enter reference party name" value={header.reference_party} onChange={(e) => setHeader({ ...header, reference_party: e.target.value })} />
                 </div>
                 <div className="field">
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -635,7 +641,7 @@ export default function ModuleSalesDispatch({ data, onRefresh, onError, initialT
         <div className="card">
           <div className="card-title">
             <span>Generated Sale Invoices</span>
-            <input placeholder="Search invoice, gate pass, party..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 260 }} />
+            <input placeholder="Search invoice, gate pass, party, reference..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 280 }} />
           </div>
           <div className="table-wrap">
             <table className="erp-table">
@@ -645,6 +651,7 @@ export default function ModuleSalesDispatch({ data, onRefresh, onError, initialT
                   <th>Date</th>
                   <th>Gate Pass</th>
                   <th>Party / Customer</th>
+                  <th>Reference Party</th>
                   <th className="num">Subtotal</th>
                   <th className="num">Discount</th>
                   <th className="num">Grand Total (PKR)</th>
@@ -658,6 +665,7 @@ export default function ModuleSalesDispatch({ data, onRefresh, onError, initialT
                     <td>{formatDate(inv.dispatch_date)}</td>
                     <td>{inv.gate_pass_no || '—'}</td>
                     <td><strong>{inv.customer_name}</strong></td>
+                    <td>{inv.reference_party || '—'}</td>
                     <td className="num">{formatNum(inv.subtotal)}</td>
                     <td className="num">{formatNum(inv.total_discount)}</td>
                     <td className="num"><strong>{formatNum(inv.grand_total)}</strong></td>

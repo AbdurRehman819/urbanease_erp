@@ -7,6 +7,7 @@ import {
   downloadMultiSheetExcel,
   downloadRealCsv,
   openPrintableReport,
+  openPrintableBalanceSheet,
 } from '../utils/exportCsv';
 
 const REPORT_CATALOG = [
@@ -16,6 +17,7 @@ const REPORT_CATALOG = [
   { id: 'finished', title: 'Finished Goods Stock', desc: 'Available regular cartons, cut-size & loose pairs' },
   { id: 'sales', title: 'Sales & Invoice Register', desc: 'Party invoices, gate passes, discounts & net billing' },
   { id: 'accounts', title: 'Accounts Receivable & Payable', desc: 'Customer & vendor balances, invoiced vs paid' },
+  { id: 'balance_sheet', title: 'Balance Sheet & Capital', desc: 'Assets, liabilities, owner capital, drawings & net profit' },
 ];
 
 export default function ModuleReports({ data }) {
@@ -49,6 +51,7 @@ export default function ModuleReports({ data }) {
   const customers = data.accounts?.customers || [];
   const vendors = data.accounts?.vendors || [];
   const accSummary = data.accounts?.summary || {};
+  const balanceSheet = data.finance?.balance_sheet;
   const uppers = data.dashboard?.uppers || {};
   const fq = data.dashboard?.finished_quality || {};
 
@@ -282,6 +285,7 @@ export default function ModuleReports({ data }) {
           q &&
           !inv.invoice_no.toLowerCase().includes(q) &&
           !inv.customer_name.toLowerCase().includes(q) &&
+          !(inv.reference_party || '').toLowerCase().includes(q) &&
           !(inv.gate_pass_no || '').toLowerCase().includes(q) &&
           !(inv.lines || []).some((l) => l.article_code.toLowerCase().includes(q))
         ) {
@@ -302,11 +306,55 @@ export default function ModuleReports({ data }) {
           { label: 'Invoice No', get: (r) => r.invoice_no },
           { label: 'Gate Pass', get: (r) => r.gate_pass_no || '' },
           { label: 'Customer', get: (r) => r.customer_name },
+          { label: 'Reference Party', get: (r) => r.reference_party || '' },
           { label: 'Cartons', get: (r) => r.total_cartons || 0 },
           { label: 'Pairs', get: (r) => r.total_pairs || 0 },
           { label: 'Subtotal (PKR)', get: (r) => Number(r.subtotal || 0) },
           { label: 'Discount (PKR)', get: (r) => Number(r.total_discount || 0) },
           { label: 'Net Total (PKR)', get: (r) => Number(r.grand_total || 0) },
+        ],
+        rows,
+      };
+    }
+
+    if (reportId === 'balance_sheet') {
+      const bs = balanceSheet || {
+        as_of: todayISO(),
+        assets: { cash_and_bank: 0, accounts_receivable: 0, fixed_assets_value: 0, total_assets: 0 },
+        liabilities_and_equity: {
+          accounts_payable: 0,
+          capital_invested: 0,
+          drawings: 0,
+          net_capital: 0,
+          retained_earnings: 0,
+          total_equity: 0,
+          total_liabilities_and_equity: 0,
+        },
+      };
+      const rows = [
+        { Section: 'Assets', Account: 'Cash & Bank (Net Cash Flow)', Amount: bs.assets.cash_and_bank },
+        { Section: 'Assets', Account: 'Accounts Receivable (Customers)', Amount: bs.assets.accounts_receivable },
+        { Section: 'Assets', Account: 'Fixed Assets (Cost)', Amount: bs.assets.fixed_assets_value },
+        { Section: 'Assets', Account: 'TOTAL ASSETS', Amount: bs.assets.total_assets },
+        { Section: 'Liabilities', Account: 'Accounts Payable (Vendors)', Amount: bs.liabilities_and_equity.accounts_payable },
+        { Section: 'Equity', Account: 'Capital Invested', Amount: bs.liabilities_and_equity.capital_invested },
+        { Section: 'Equity', Account: 'Less: Owner Drawings', Amount: -bs.liabilities_and_equity.drawings },
+        { Section: 'Equity', Account: 'Net Capital', Amount: bs.liabilities_and_equity.net_capital },
+        { Section: 'Equity', Account: 'Retained Earnings (Net Profit)', Amount: bs.liabilities_and_equity.retained_earnings },
+        { Section: 'Liabilities & Equity', Account: 'TOTAL LIABILITIES & EQUITY', Amount: bs.liabilities_and_equity.total_liabilities_and_equity },
+      ].filter((r) => !q || `${r.Section} ${r.Account}`.toLowerCase().includes(q));
+      return {
+        title: `Balance Sheet & Capital Statement (As of ${bs.as_of})`,
+        kpis: [
+          { label: 'Total Assets', value: `PKR ${formatNum(bs.assets.total_assets)}` },
+          { label: 'Accounts Payable', value: `PKR ${formatNum(bs.liabilities_and_equity.accounts_payable)}` },
+          { label: 'Net Capital', value: `PKR ${formatNum(bs.liabilities_and_equity.net_capital)}` },
+          { label: 'Retained Profit', value: `PKR ${formatNum(bs.liabilities_and_equity.retained_earnings)}` },
+        ],
+        columns: [
+          { label: 'Section', get: (r) => r.Section },
+          { label: 'Account', get: (r) => r.Account },
+          { label: 'Amount (PKR)', get: (r) => r.Amount },
         ],
         rows,
       };
@@ -354,6 +402,7 @@ export default function ModuleReports({ data }) {
     customers,
     vendors,
     accSummary,
+    balanceSheet,
     uppers,
     fq,
     invCategory,
@@ -663,14 +712,16 @@ export default function ModuleReports({ data }) {
             <button
               className="btn btn-primary"
               onClick={() =>
-                openPrintableReport({
-                  title: reportConfig.title,
-                  subtitle: `${factoryName} — Official Management Report`,
-                  factoryName,
-                  kpis: reportConfig.kpis,
-                  columns: reportConfig.columns,
-                  rows: reportConfig.rows,
-                })
+                reportId === 'balance_sheet'
+                  ? openPrintableBalanceSheet(balanceSheet, factoryName)
+                  : openPrintableReport({
+                      title: reportConfig.title,
+                      subtitle: `${factoryName} — Official Management Report`,
+                      factoryName,
+                      kpis: reportConfig.kpis,
+                      columns: reportConfig.columns,
+                      rows: reportConfig.rows,
+                    })
               }
             >
               <Printer size={15} />

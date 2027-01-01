@@ -46,6 +46,7 @@ export default function SaleInvoiceModal({ invoice, onClose, onSaved, onError })
     setForm({
       dispatch_date: toInputDate(invoice.dispatch_date),
       customer_name: invoice.customer_name || '',
+      reference_party: invoice.reference_party || '',
       customer_contact: invoice.customer_contact || '',
       customer_address: invoice.customer_address || '',
       gate_passes: parseGatePasses(invoice.gate_pass_no),
@@ -194,6 +195,7 @@ export default function SaleInvoiceModal({ invoice, onClose, onSaved, onError })
           <td><strong>Address:</strong> ${escapeHtml(invoice.customer_address || '—')}</td>
           <td><strong>Gate Pass No(s):</strong> ${escapeHtml(invoice.gate_pass_no || '—')}</td>
         </tr>
+        ${invoice.reference_party ? `<tr><td colspan="2"><strong>Reference Party:</strong> ${escapeHtml(invoice.reference_party)}</td></tr>` : ''}
       </tbody>
     </table>
 
@@ -259,6 +261,7 @@ export default function SaleInvoiceModal({ invoice, onClose, onSaved, onError })
       const updatedInv = await api.put(`/dispatch/invoices/${encodeURIComponent(invoice.invoice_no)}`, {
         dispatch_date: form.dispatch_date,
         customer_name: form.customer_name,
+        reference_party: form.reference_party,
         customer_contact: form.customer_contact,
         customer_address: form.customer_address,
         gate_pass_no: combinedGatePass,
@@ -314,6 +317,10 @@ export default function SaleInvoiceModal({ invoice, onClose, onSaved, onError })
               <div className="field">
                 <label>Customer Name *</label>
                 <input required value={form.customer_name} onChange={(e) => setForm({ ...form, customer_name: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Reference Party (opt.)</label>
+                <input value={form.reference_party} onChange={(e) => setForm({ ...form, reference_party: e.target.value })} />
               </div>
               <div className="field">
                 <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -490,6 +497,13 @@ export default function SaleInvoiceModal({ invoice, onClose, onSaved, onError })
                     <strong>Gate pass no:</strong> {invoice.gate_pass_no || '—'}
                   </td>
                 </tr>
+                {invoice.reference_party && (
+                  <tr>
+                    <td colSpan={2} style={{ border: '1px solid #cbd5e1', padding: '7px 10px' }}>
+                      <strong>Reference Party:</strong> {invoice.reference_party}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
 

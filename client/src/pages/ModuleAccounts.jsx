@@ -28,7 +28,7 @@ export default function ModuleAccounts({ data, onRefresh, onError, initialTab = 
       total_payable: 0,
     },
   };
-  const { customers, vendors, transactions, summary } = accountsData;
+  const { customers, vendors, transactions, scrap_sales = [], summary } = accountsData;
   const invoices = data.dispatch?.invoices || [];
 
   // Forms
@@ -50,6 +50,19 @@ export default function ModuleAccounts({ data, onRefresh, onError, initialTab = 
     amount: '',
     payment_method: 'Cash',
     reference_no: '',
+    refund_to_capital: false,
+    refund_amount: '',
+    remarks: '',
+  });
+  const [scrapForm, setScrapForm] = useState({
+    sale_date: todayISO(),
+    item_type: 'Empty Chemical Drums',
+    qty: '1',
+    unit: 'pcs',
+    buyer_name: 'Scrap Buyer',
+    payment_method: 'Cash',
+    received_status: 'PAID',
+    amount: '',
     remarks: '',
   });
 
@@ -223,9 +236,36 @@ export default function ModuleAccounts({ data, onRefresh, onError, initialTab = 
         amount: vendTxForm.amount,
         payment_method: vendTxForm.payment_method,
         reference_no: vendTxForm.reference_no,
+        refund_to_capital: vendTxForm.tx_type === 'RETURN' ? Boolean(vendTxForm.refund_to_capital) : false,
+        refund_amount: vendTxForm.refund_amount ? Number(vendTxForm.refund_amount) : 0,
         remarks: vendTxForm.remarks,
       });
-      setVendTxForm({ ...vendTxForm, amount: '', reference_no: '', remarks: '' });
+      setVendTxForm({
+        ...vendTxForm,
+        amount: '',
+        reference_no: '',
+        refund_to_capital: false,
+        refund_amount: '',
+        remarks: '',
+      });
+      await onRefresh();
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAddScrapSale(e) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api.post('/accounts/scrap-sales', {
+        ...scrapForm,
+        qty: Number(scrapForm.qty || 1),
+        amount: Number(scrapForm.amount),
+      });
+      setScrapForm((f) => ({ ...f, amount: '', remarks: '' }));
       await onRefresh();
     } catch (err) {
       onError(err.message);
@@ -509,6 +549,104 @@ export default function ModuleAccounts({ data, onRefresh, onError, initialTab = 
             </div>
             <PaginationBar pagination={custPag} />
           </div>
+
+          <div className="card">
+            <div className="card-title">
+              <span>Scrap &amp; Misc Sales (Empty Chemical Drums, Broken Cartons)</span>
+              <span className="badge ok">Total Scrap: PKR {formatNum(summary.scrap_sales_total || 0)}</span>
+            </div>
+            <form className="form-grid" onSubmit={handleAddScrapSale} style={{ marginBottom: 14 }}>
+              <div className="field">
+                <label>Date *</label>
+                <input type="date" required value={scrapForm.sale_date} onChange={(e) => setScrapForm({ ...scrapForm, sale_date: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Scrap Item *</label>
+                <input list="scrap-item-list" required value={scrapForm.item_type} onChange={(e) => setScrapForm({ ...scrapForm, item_type: e.target.value })} />
+                <datalist id="scrap-item-list">
+                  <option value="Empty Chemical Drums" />
+                  <option value="Empty Broken Cartons" />
+                  <option value="PVC / EVA Scrap" />
+                </datalist>
+              </div>
+              <div className="field">
+                <label>Qty</label>
+                <input type="number" min="0.01" step="0.01" value={scrapForm.qty} onChange={(e) => setScrapForm({ ...scrapForm, qty: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Unit</label>
+                <input value={scrapForm.unit} onChange={(e) => setScrapForm({ ...scrapForm, unit: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Buyer Name</label>
+                <input required value={scrapForm.buyer_name} onChange={(e) => setScrapForm({ ...scrapForm, buyer_name: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Status *</label>
+                <select value={scrapForm.received_status} onChange={(e) => setScrapForm({ ...scrapForm, received_status: e.target.value })}>
+                  <option value="PAID">Cash / Paid Immediately (+ Cash)</option>
+                  <option value="CREDIT">Credit (+ Customer Receivable)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Amount (PKR) *</label>
+                <input type="number" min="1" step="0.01" required placeholder="0" value={scrapForm.amount} onChange={(e) => setScrapForm({ ...scrapForm, amount: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Remarks</label>
+                <input placeholder="Optional note" value={scrapForm.remarks} onChange={(e) => setScrapForm({ ...scrapForm, remarks: e.target.value })} />
+              </div>
+              <div className="field" style={{ alignSelf: 'end' }}>
+                <button className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Scrap Sale'}</button>
+              </div>
+            </form>
+
+            <div className="table-wrap">
+              <table className="erp-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Scrap Item</th>
+                    <th className="num">Qty</th>
+                    <th>Buyer</th>
+                    <th>Status</th>
+                    <th className="num">Amount (PKR)</th>
+                    <th>Remarks</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {scrap_sales.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 16 }}>
+                        No scrap sales recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    scrap_sales.map((s) => (
+                      <tr key={s.id}>
+                        <td>{formatDate(s.sale_date)}</td>
+                        <td><strong>{s.item_type}</strong></td>
+                        <td className="num">{s.qty} {s.unit}</td>
+                        <td>{s.buyer_name}</td>
+                        <td><StatusBadge status={s.received_status === 'PAID' ? 'OK' : 'LOW'} /></td>
+                        <td className="num"><strong>PKR {formatNum(s.amount)}</strong></td>
+                        <td style={{ color: 'var(--text-muted)' }}>{s.remarks || '—'}</td>
+                        <td className="num">
+                          <button
+                            className="btn btn-danger-ghost"
+                            onClick={() => api.del(`/accounts/scrap-sales/${s.id}`).then(onRefresh).catch((e) => onError(e.message))}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </>
       )}
 
@@ -595,6 +733,7 @@ export default function ModuleAccounts({ data, onRefresh, onError, initialTab = 
                   >
                     <option value="BILL">Vendor Purchase Bill (+ Payable)</option>
                     <option value="PAYMENT">Payment Made to Vendor (- Payable)</option>
+                    <option value="RETURN">Machine / Purchase Return (- Payable)</option>
                   </select>
                 </div>
                 <div className="field">
@@ -640,11 +779,38 @@ export default function ModuleAccounts({ data, onRefresh, onError, initialTab = 
                 <div className="field" style={{ gridColumn: '1 / -1' }}>
                   <label>Remarks</label>
                   <input
-                    placeholder="Optional details"
+                    placeholder="Optional details (e.g. machine exchange)"
                     value={vendTxForm.remarks}
                     onChange={(e) => setVendTxForm({ ...vendTxForm, remarks: e.target.value })}
                   />
                 </div>
+                {vendTxForm.tx_type === 'RETURN' && (
+                  <>
+                    <div className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={vendTxForm.refund_to_capital}
+                          onChange={(e) => setVendTxForm({ ...vendTxForm, refund_to_capital: e.target.checked })}
+                        />
+                        <span>Add remaining / refund amount back to Capital</span>
+                      </label>
+                    </div>
+                    {vendTxForm.refund_to_capital && (
+                      <div className="field">
+                        <label>Refund to Capital (PKR) — leave blank for full return</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="e.g. 50000"
+                          value={vendTxForm.refund_amount}
+                          onChange={(e) => setVendTxForm({ ...vendTxForm, refund_amount: e.target.value })}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
                 <div style={{ gridColumn: '1 / -1' }}>
                   <button className="btn btn-primary" disabled={saving}>
                     {saving ? 'Saving...' : 'Save Vendor Entry'}

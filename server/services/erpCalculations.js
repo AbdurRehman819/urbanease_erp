@@ -138,6 +138,10 @@ async function loadAllErpData() {
     expensesRes,
     employeesRes,
     salariesRes,
+    advancesRes,
+    capitalRes,
+    fixedAssetsRes,
+    scrapSalesRes,
   ] = await Promise.all([
     db.query('SELECT key, value, description FROM factory_settings'),
     db.query('SELECT size_code, sort_order FROM sizes ORDER BY sort_order, size_code'),
@@ -158,6 +162,10 @@ async function loadAllErpData() {
     db.query('SELECT * FROM daily_expenses ORDER BY expense_date DESC, id DESC'),
     db.query('SELECT * FROM employees ORDER BY status, name'),
     db.query('SELECT s.*, e.name AS employee_name, e.designation, e.department FROM salary_payments s JOIN employees e ON e.id = s.employee_id ORDER BY s.pay_date DESC, s.id DESC'),
+    db.query('SELECT a.*, e.name AS employee_name, e.designation, e.department FROM employee_advances a JOIN employees e ON e.id = a.employee_id ORDER BY a.advance_date DESC, a.id DESC'),
+    db.query('SELECT * FROM capital_entries ORDER BY entry_date DESC, id DESC'),
+    db.query('SELECT * FROM fixed_assets ORDER BY COALESCE(sr_no, id), id'),
+    db.query('SELECT * FROM scrap_sales ORDER BY sale_date DESC, id DESC'),
   ]);
 
   const settings = { ...DEFAULT_SETTINGS };
@@ -187,6 +195,10 @@ async function loadAllErpData() {
     dailyExpenses: expensesRes.rows,
     employees: employeesRes.rows,
     salaryPayments: salariesRes.rows,
+    employeeAdvances: advancesRes.rows,
+    capitalEntries: capitalRes.rows,
+    fixedAssets: fixedAssetsRes.rows,
+    scrapSales: scrapSalesRes.rows,
   };
 }
 
@@ -648,7 +660,6 @@ async function computeErpSnapshot() {
     for (const s of activeSizes) dispatchedBySizeTotal[s] += r.pairs_by_size[s] || 0;
   }
 
-  let sizesShortAtAssembly = 0;
   const dashboardBySize = activeSizes.map((s) => {
     const uppersReceived = uppersReceivedBySize[s] || 0;
     const uppersRawInStore = uppersReceived - (strobelOutBySize[s] || 0);
@@ -658,9 +669,6 @@ async function computeErpSnapshot() {
     const finishedInStore = (packedBySizeTotal[s] || 0) - (dispatchedBySizeTotal[s] || 0);
     const insRow = insoleBySize.find((x) => x.size === s);
     const insolesSentToAsm = insRow ? insRow.sent_to_assembly : 0;
-    const insolesNeededAtAsm = (assemblyBySize[s] || 0) * settings.insoles_per_shoe_pair;
-    const insolesSpareShort = insolesSentToAsm - insolesNeededAtAsm;
-    if (insolesSpareShort < 0) sizesShortAtAssembly++;
 
     return {
       size: s,
@@ -673,8 +681,7 @@ async function computeErpSnapshot() {
       insoles_in_store: insRow ? insRow.in_store_raw : 0,
       insoles_at_printing: insRow ? insRow.at_printing : 0,
       insoles_at_assembly: insolesSentToAsm,
-      insoles_spare_short: insolesSpareShort,
-      status: insolesSpareShort < 0 ? 'SHORT' : 'OK',
+      status: insRow ? insRow.status : 'OK',
     };
   });
 
@@ -702,13 +709,6 @@ async function computeErpSnapshot() {
       value: stageOverPreviousCount,
       result: stageOverPreviousCount > 0 ? 'CHECK' : 'OK',
       what_to_do: 'Filter Status on Production → Pipeline to locate them.',
-    },
-    {
-      id: 'sizes_short_insoles',
-      label: 'Sizes short of insoles at assembly',
-      value: sizesShortAtAssembly,
-      result: sizesShortAtAssembly > 0 ? 'CHECK' : 'OK',
-      what_to_do: 'Uppers sent to assembly exceed insoles sent to assembly for those sizes.',
     },
     {
       id: 'insole_below_zero',
@@ -763,7 +763,6 @@ async function computeErpSnapshot() {
     at_printing_packets: Number(((insoleToPrintTotal - insoleToAsmTotal) / settings.insoles_per_packet).toFixed(2)),
     at_assembly: insoleToAsmTotal,
     at_assembly_packets: Number((insoleToAsmTotal / settings.insoles_per_packet).toFixed(2)),
-    sizes_short_at_assembly: sizesShortAtAssembly,
     by_size: insoleBySize,
   };
 
@@ -1054,7 +1053,7 @@ async function computeErpSnapshot() {
       acc.total_invoiced += amt;
     } else if (tx.tx_type === 'PAYMENT') {
       acc.total_paid += amt;
-    } else if (tx.tx_type === 'ADJUSTMENT') {
+    } else if (tx.tx_type === 'ADJUSTMENT' || tx.tx_type === 'RETURN') {
       acc.total_adjustments += amt;
     }
     if (!acc.last_activity || String(tx.tx_date) > String(acc.last_activity)) {
@@ -1106,6 +1105,74 @@ async function computeErpSnapshot() {
   const expenses = raw.dailyExpenses || [];
   const employees = raw.employees || [];
   const salaries = raw.salaryPayments || [];
+  const advances = raw.employeeAdvances || [];
+  const capitalEntries = raw.capitalEntries || [];
+  const fixedAssets = raw.fixedAssets || [];
+  const scrapSales = raw.scrapSales || [];
+  const scrapPaidTotal = Number(
+    scrapSales.filter((s) => s.received_status === 'PAID').reduce((sum, s) => sum + Number(s.amount || 0), 0).toFixed(2)
+  );
+  const scrapSalesTotal = Number(
+    scrapSales.reduce((sum, s) => sum + Number(s.amount || 0), 0).toFixed(2)
+  );
+
+  const advancesMonthTotal = Number(
+    advances.filter((a) => String(a.pay_month) === monthStr).reduce((s, a) => s + Number(a.amount || 0), 0).toFixed(2)
+  );
+  const advancesTotal = Number(advances.reduce((s, a) => s + Number(a.amount || 0), 0).toFixed(2));
+  const salariesPaidTotal = Number(salaries.reduce((s, p) => s + Number(p.net_paid || 0), 0).toFixed(2));
+  const expensesTotal = Number(expenses.reduce((s, e) => s + Number(e.amount || 0), 0).toFixed(2));
+
+  const capitalInvested = Number(
+    capitalEntries.filter((c) => c.entry_type === 'CAPITAL_IN').reduce((s, c) => s + Number(c.amount || 0), 0).toFixed(2)
+  );
+  const capitalDrawings = Number(
+    capitalEntries.filter((c) => c.entry_type === 'DRAWINGS').reduce((s, c) => s + Number(c.amount || 0), 0).toFixed(2)
+  );
+  const netCapital = Number((capitalInvested - capitalDrawings).toFixed(2));
+
+  const fixedAssetsValue = Number(
+    fixedAssets.reduce((s, a) => s + Number(a.cost_pkr || 0) * (Number(a.qty) || 1), 0).toFixed(2)
+  );
+  const cashInflows = Number((capitalInvested + accountsSummary.total_customer_paid + scrapPaidTotal).toFixed(2));
+  const cashOutflows = Number(
+    (capitalDrawings + accountsSummary.total_vendor_paid + expensesTotal + salariesPaidTotal + advancesTotal + fixedAssetsValue).toFixed(2)
+  );
+  const cashAndBank = Number((cashInflows - cashOutflows).toFixed(2));
+  const accountsReceivable = accountsSummary.total_receivable;
+  const totalAssets = Number((cashAndBank + accountsReceivable + fixedAssetsValue).toFixed(2));
+
+  const accountsPayable = accountsSummary.total_payable;
+  const totalStaffCost = Number((salariesPaidTotal + advancesTotal).toFixed(2));
+  const netProfitRetained = Number((totalSalesAmount + scrapSalesTotal - expensesTotal - totalStaffCost - accountsSummary.total_vendor_billed).toFixed(2));
+  const totalEquity = Number((netCapital + netProfitRetained).toFixed(2));
+  const totalLiabilitiesAndEquity = Number((accountsPayable + totalEquity).toFixed(2));
+
+  const balanceSheet = {
+    as_of: todayStr,
+    assets: {
+      cash_and_bank: cashAndBank,
+      accounts_receivable: accountsReceivable,
+      fixed_assets_value: fixedAssetsValue,
+      total_assets: totalAssets,
+    },
+    liabilities_and_equity: {
+      accounts_payable: accountsPayable,
+      capital_invested: capitalInvested,
+      drawings: capitalDrawings,
+      net_capital: netCapital,
+      retained_earnings: netProfitRetained,
+      total_equity: totalEquity,
+      total_liabilities_and_equity: totalLiabilitiesAndEquity,
+    },
+    pnl_snapshot: {
+      gross_sales: totalSalesAmount,
+      vendor_purchases: accountsSummary.total_vendor_billed,
+      daily_expenses: expensesTotal,
+      salaries_and_advances: totalStaffCost,
+      net_profit: netProfitRetained,
+    },
+  };
 
   const financeSummary = {
     expenses_today: Number(
@@ -1114,7 +1181,7 @@ async function computeErpSnapshot() {
     expenses_month: Number(
       expenses.filter((e) => String(e.expense_date).slice(0, 7) === monthStr).reduce((s, e) => s + Number(e.amount || 0), 0).toFixed(2)
     ),
-    expenses_total: Number(expenses.reduce((s, e) => s + Number(e.amount || 0), 0).toFixed(2)),
+    expenses_total: expensesTotal,
     active_employees: employees.filter((e) => e.status === 'ACTIVE').length,
     monthly_payroll_base: Number(
       employees.filter((e) => e.status === 'ACTIVE').reduce((s, e) => s + Number(e.monthly_salary || 0), 0).toFixed(2)
@@ -1122,7 +1189,12 @@ async function computeErpSnapshot() {
     salaries_paid_month: Number(
       salaries.filter((p) => String(p.pay_month) === monthStr).reduce((s, p) => s + Number(p.net_paid || 0), 0).toFixed(2)
     ),
-    salaries_paid_total: Number(salaries.reduce((s, p) => s + Number(p.net_paid || 0), 0).toFixed(2)),
+    salaries_paid_total: salariesPaidTotal,
+    advances_month: advancesMonthTotal,
+    advances_total: advancesTotal,
+    capital_invested: capitalInvested,
+    capital_drawings: capitalDrawings,
+    net_capital: netCapital,
   };
 
   return {
@@ -1202,12 +1274,20 @@ async function computeErpSnapshot() {
       customers: customerAccounts,
       vendors: vendorAccounts,
       transactions: raw.accountTransactions || [],
-      summary: accountsSummary,
+      scrap_sales: scrapSales,
+      summary: {
+        ...accountsSummary,
+        scrap_sales_total: scrapSalesTotal,
+        scrap_paid_total: scrapPaidTotal,
+      },
     },
     finance: {
       expenses,
       employees,
       salaries,
+      advances,
+      capital: capitalEntries,
+      balance_sheet: balanceSheet,
       summary: financeSummary,
     },
     pipeline: pipelineRows,
